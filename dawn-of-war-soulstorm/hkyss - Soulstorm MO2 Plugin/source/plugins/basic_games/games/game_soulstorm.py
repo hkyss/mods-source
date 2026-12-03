@@ -4,7 +4,7 @@ from ..basic_game import BasicGame
 class SoulstormGame(BasicGame):
     Name = "Dawn of War Soulstorm Support Plugin"
     Author = "hkyss"
-    Version = "0.1.0"
+    Version = "1.0.0"
 
     GameName = "Dawn of War Soulstorm"
     GameShortName = "soulstorm"

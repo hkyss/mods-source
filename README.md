@@ -2,7 +2,7 @@
 
 Each folder holds the code of the version on the mod page.
 
-- [hkyss - Soulstorm MO2 Plugin](dawn-of-war-soulstorm/hkyss%20-%20Soulstorm%20MO2%20Plugin/source)
+- [hkyss - Soulstorm MO2 Plugin](dawn-of-war-soulstorm/hkyss%20-%20Soulstorm%20MO2%20Plugin/source), on [Nexus Mods](https://www.nexusmods.com/warhammer40000dawnofwar/mods/392)
 - [hkyss - ENB INI Cache](skyrim-se/hkyss%20-%20ENB%20INI%20Cache/src), on [Nexus Mods](https://www.nexusmods.com/skyrimspecialedition/mods/197597)
 - [hkyss - Head Sway](skyrim-se/hkyss%20-%20Head%20Sway/src), on [Nexus Mods](https://www.nexusmods.com/skyrimspecialedition/mods/195339)
 - [hkyss - Nolvus Gamepad Controls](skyrim-se/hkyss%20-%20Nolvus%20Gamepad%20Controls/src), on [Nexus Mods](https://www.nexusmods.com/skyrimspecialedition/mods/196000)

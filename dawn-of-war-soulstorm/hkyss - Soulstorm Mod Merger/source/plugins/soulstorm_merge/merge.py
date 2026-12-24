@@ -20,6 +20,7 @@ DATA = "data"
 REPORT = "report.txt"
 STATE = "state.txt"
 SKIP = {"meta.ini"}
+MERGE_VERSION = 2
 
 
 def child(folder, name):
@@ -135,6 +136,7 @@ def merge_table(base, layers, path, names, conflicts):
             if entry[0] not in seen:
                 seen.add(entry[0])
                 keys.append(entry[0])
+    keys.sort()
     out = Table(layers[-1][1].kind)
     for h in keys:
         old = index(base).get(h) if base is not None else None
@@ -173,6 +175,7 @@ def merge_rgd(base, layers, names):
 
 def signature(game, mods):
     digest = hashlib.sha1()
+    digest.update(("merge|%d\n" % MERGE_VERSION).encode("utf-8"))
     for parts in STOCK_ARCHIVES:
         path = os.path.join(game, *parts)
         if os.path.isfile(path):

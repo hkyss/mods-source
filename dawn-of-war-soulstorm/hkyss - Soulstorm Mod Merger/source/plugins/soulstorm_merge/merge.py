@@ -8,6 +8,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from rgd import Rgd, Names, Table, T_TABLE, T_TABLE_INT, _fmt
 from sga import Sga
+from textmerge import merge_text
 
 TABLES = (T_TABLE, T_TABLE_INT)
 STOCK_ARCHIVES = (
@@ -16,11 +17,12 @@ STOCK_ARCHIVES = (
     ("W40k", "W40kData.sga"),
 )
 ATTRIB_LAYERS = (("DXP2", "Data", "attrib"), ("W40k", "Data", "attrib"))
+SCRIPT_LAYERS = (("DXP2", "Data", "ai"), ("W40k", "Data", "ai"))
 DATA = "data"
 REPORT = "report.txt"
 STATE = "state.txt"
 SKIP = {"meta.ini"}
-MERGE_VERSION = 2
+MERGE_VERSION = 3
 
 
 def child(folder, name):
@@ -56,14 +58,22 @@ def mod_files(folder):
 
 
 def attrib_files(folder):
+    return layer_files(folder, ATTRIB_LAYERS, ".rgd")
+
+
+def script_files(folder):
+    return layer_files(folder, SCRIPT_LAYERS, ".ai")
+
+
+def layer_files(folder, layers, suffix):
     found = {}
-    for parts in ATTRIB_LAYERS:
+    for parts in layers:
         root = find_dir(folder, parts)
         if root is None:
             continue
         for dirpath, _, files in os.walk(root):
             for fn in files:
-                if not fn.lower().endswith(".rgd"):
+                if not fn.lower().endswith(suffix):
                     continue
                 full = os.path.join(dirpath, fn)
                 rel = os.path.relpath(full, root).replace("/", "\\")
@@ -71,7 +81,7 @@ def attrib_files(folder):
     return found
 
 
-def stock_index(game):
+def stock_index(game, folder="attrib", suffix=".rgd"):
     found = {}
     for parts in STOCK_ARCHIVES:
         path = os.path.join(game, *parts)
@@ -80,8 +90,8 @@ def stock_index(game):
         sga = Sga(path)
         for entry in sga.files:
             name = entry.path.replace("/", "\\").lower()
-            if name.startswith("attrib\\") and name.endswith(".rgd"):
-                found.setdefault(name[len("attrib\\"):], (sga, entry))
+            if name.startswith(folder + "\\") and name.endswith(suffix):
+                found.setdefault(name[len(folder) + 1:], (sga, entry))
     return found
 
 
@@ -183,10 +193,49 @@ def signature(game, mods):
             digest.update(("%s|%d|%d\n" % (path, st.st_size, st.st_mtime_ns)).encode("utf-8"))
     for name, folder in mods:
         digest.update(("mod|%s\n" % name).encode("utf-8"))
-        for low, (rel, full) in sorted(attrib_files(folder).items()):
+        for low, (rel, full) in sorted(attrib_files(folder).items()) + sorted(script_files(folder).items()):
             st = os.stat(full)
             digest.update(("%s|%d|%d\n" % (low, st.st_size, st.st_mtime_ns)).encode("utf-8"))
     return digest.hexdigest()
+
+
+def holders(mods, files):
+    held = {}
+    for name, folder in mods:
+        for low, (rel, full) in files(folder).items():
+            held.setdefault(low, []).append((name, rel, full))
+    return {low: layers for low, layers in held.items() if len(layers) > 1}
+
+
+def read(path):
+    with open(path, "rb") as f:
+        return f.read()
+
+
+def write(folder, rel, data):
+    target = os.path.join(folder, *rel.split("\\"))
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    with open(target, "wb") as f:
+        f.write(data)
+
+
+def merge_scripts(shared, stock, folder, failed):
+    merged = []
+    left_out = []
+    for low in sorted(shared):
+        layers = shared[low]
+        rel = layers[-1][1]
+        try:
+            sga, entry = stock[low]
+            data, lost = merge_text(sga.read(entry), [(name, read(full)) for name, _, full in layers])
+        except Exception as exc:
+            failed.append((rel, [name for name, _, _ in layers], str(exc)))
+            continue
+        write(folder, rel, data)
+        out = {mod for mod, _, _ in lost}
+        merged.append((rel, [name for name, _, _ in layers if name not in out]))
+        left_out.extend((rel,) + item for item in lost)
+    return merged, left_out
 
 
 def clear(out_dir):
@@ -209,15 +258,14 @@ def build(game, mods, out_dir, names=None, force=False):
             if f.read().strip() == state:
                 return None
     started = time.time()
-    held = {}
-    for name, folder in mods:
-        for low, (rel, full) in attrib_files(folder).items():
-            held.setdefault(low, []).append((name, rel, full))
-    shared = {low: layers for low, layers in held.items() if len(layers) > 1}
+    shared = holders(mods, attrib_files)
+    shared_scripts = holders(mods, script_files)
+    stock_scripts = stock_index(game, "ai", ".ai") if shared_scripts else {}
+    shared_scripts = {low: layers for low, layers in shared_scripts.items() if low in stock_scripts}
     others = {}
     for name, folder in mods:
         for low, (rel, full) in mod_files(folder).items():
-            if find_attrib_rel(low) is None:
+            if find_rel(low, ATTRIB_LAYERS, ".rgd") is None and find_rel(low, SCRIPT_LAYERS, ".ai") not in shared_scripts:
                 others.setdefault(low, []).append((name, rel))
     other_shared = {low: layers for low, layers in others.items() if len(layers) > 1}
     stock = stock_index(game) if shared else {}
@@ -239,29 +287,36 @@ def build(game, mods, out_dir, names=None, force=False):
             failed.append((layers[-1][1], [name for name, _, _ in layers], str(exc)))
             continue
         rel = layers[-1][1]
-        target = os.path.join(attrib_out, *rel.split("\\"))
-        os.makedirs(os.path.dirname(target), exist_ok=True)
-        with open(target, "wb") as f:
-            f.write(data)
+        write(attrib_out, rel, data)
         merged.append((rel, [name for name, _, _ in layers], base is not None))
         conflicts.extend((rel,) + c for c in found)
-    lines = report(mods, merged, conflicts, failed, other_shared, time.time() - started)
+    scripts, left_out = merge_scripts(
+        shared_scripts, stock_scripts, os.path.join(out_dir, DATA, *SCRIPT_LAYERS[0]), failed
+    )
+    lines = report(mods, merged, conflicts, scripts, left_out, failed, other_shared, time.time() - started)
     with open(os.path.join(out_dir, REPORT), "w", encoding="utf-8", newline="\r\n") as f:
         f.write("\n".join(lines) + "\n")
     with open(state_path, "w", encoding="utf-8") as f:
         f.write(state + "\n")
-    return {"merged": merged, "conflicts": conflicts, "failed": failed, "other": other_shared}
+    return {
+        "merged": merged,
+        "conflicts": conflicts,
+        "scripts": scripts,
+        "left_out": left_out,
+        "failed": failed,
+        "other": other_shared,
+    }
 
 
-def find_attrib_rel(low):
-    for parts in ATTRIB_LAYERS:
+def find_rel(low, layers, suffix):
+    for parts in layers:
         prefix = "\\".join(parts).lower() + "\\"
-        if low.startswith(prefix) and low.endswith(".rgd"):
+        if low.startswith(prefix) and low.endswith(suffix):
             return low[len(prefix):]
     return None
 
 
-def report(mods, merged, conflicts, failed, other_shared, seconds):
+def report(mods, merged, conflicts, scripts, left_out, failed, other_shared, seconds):
     lines = [
         "Merged patch for Dawn of War Soulstorm",
         "Built %s in %.1f s from %d mods, lowest priority first:" % (time.strftime("%Y-%m-%d %H:%M:%S"), seconds, len(mods)),
@@ -273,6 +328,12 @@ def report(mods, merged, conflicts, failed, other_shared, seconds):
     lines += ["", "Fields that more than one mod changes, where the higher mod wins: %d" % len(conflicts)]
     for rel, key, winner, value, loser, lost in conflicts:
         lines.append("  %s %s: %s sets %s, %s set %s" % (rel, key, winner, value, loser, lost))
+    lines += ["", "AI scripts merged by line: %d" % len(scripts)]
+    for rel, owners in scripts:
+        lines.append("  %s: %s" % (rel, ", ".join(owners)))
+    lines += ["", "Mods left out of an AI script because a higher mod changes the same lines: %d" % len(left_out)]
+    for rel, mod, winner, line in left_out:
+        lines.append("  %s: %s left out, %s changes the same lines near stock line %d" % (rel, mod, winner, line))
     if failed:
         lines += ["", "Files that could not be merged, where MO2 uses the higher mod: %d" % len(failed)]
         for rel, owners, error in failed:
@@ -285,7 +346,7 @@ def report(mods, merged, conflicts, failed, other_shared, seconds):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Merge loose attrib files of several mods by field")
+    ap = argparse.ArgumentParser(description="Merge loose attrib files of several mods by field and AI scripts by line")
     ap.add_argument("--game", required=True, help="the game folder with the stock archives")
     ap.add_argument("--out", required=True, help="the folder for the report, with the merged files under data")
     ap.add_argument("--names", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "names.txt"))
@@ -297,8 +358,8 @@ def main():
     if result is None:
         print("unchanged since the last build")
         return
-    print("merged %d files, %d fields changed by more than one mod, %d failed, %d other shared files" % (
-        len(result["merged"]), len(result["conflicts"]), len(result["failed"]), len(result["other"])))
+    print("merged %d files and %d AI scripts, %d fields changed by more than one mod, %d mods left out of a script, %d failed, %d other shared files" % (
+        len(result["merged"]), len(result["scripts"]), len(result["conflicts"]), len(result["left_out"]), len(result["failed"]), len(result["other"])))
 
 
 if __name__ == "__main__":

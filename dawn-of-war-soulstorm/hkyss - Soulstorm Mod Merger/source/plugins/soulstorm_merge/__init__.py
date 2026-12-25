@@ -23,10 +23,10 @@ class SoulstormModMerger(mobase.IPluginFileMapper):
         return "hkyss"
 
     def description(self):
-        return "Merge changes to shared Soulstorm RGD files before launch."
+        return "Merge changes to shared Soulstorm RGD files and AI scripts before launch."
 
     def version(self):
-        return mobase.VersionInfo(1, 0, 0)
+        return mobase.VersionInfo(1, 2, 0)
 
     def settings(self):
         return []
@@ -87,8 +87,15 @@ class SoulstormModMerger(mobase.IPluginFileMapper):
             log("mods unchanged since the last merge")
         else:
             log(
-                "merged %d files, %d fields changed by more than one mod, %d failed"
-                % (len(result["merged"]), len(result["conflicts"]), len(result["failed"]))
+                "merged %d files and %d AI scripts, %d fields changed by more than one mod, "
+                "%d mods left out of a script, %d failed"
+                % (
+                    len(result["merged"]),
+                    len(result["scripts"]),
+                    len(result["conflicts"]),
+                    len(result["left_out"]),
+                    len(result["failed"]),
+                )
             )
         return True
 
